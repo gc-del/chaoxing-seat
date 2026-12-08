@@ -9,6 +9,8 @@
   python main.py room           查询图书馆房间列表（需 dept_id_enc）
   python main.py dryrun         组装完整预约请求包（含验证码 validate，不发送）
   python main.py grab           定时抢座（凭 dry_run 开关决定是否真实提交）
+  python main.py sign           今日签到（自动找待签到记录）
+  python main.py signback       今日签退/退座（自动找使用中记录）
   python main.py loop           常驻模式：每天自动抢座，启动一次即可（无人值守）
 """
 import json
@@ -648,6 +650,78 @@ def cmd_grab(cfg, _log):
     return 1
 
 
+RESERVE_PENDING_STATUS = {0, 3, 5}   # 待签到/暂离/其他可签到状态
+RESERVE_ACTIVE_STATUS = {1, 3, 5}    # 已签到/暂离，可退座
+RESERVE_SIGNED_STATUS = 1
+
+
+def _reserve_status(item):
+    try:
+        return int(item.get("status"))
+    except (TypeError, ValueError):
+        return -1
+
+
+def _fmt_reserve(item):
+    return f"座位{item.get('seatNum')}（记录{item.get('id')}，状态{item.get('status')}）"
+
+
+def _today_reserve_items(cfg, _log):
+    client = ChaoxingClient(cfg["username"], cfg["password"])
+    client.login()
+    today = today_cn().isoformat()
+    items = [x for x in client.my_reservations() if str(x.get("today") or "") == today]
+    _log(f"今日预约记录 {len(items)} 条")
+    return client, items
+
+
+def cmd_sign(cfg, _log):
+    """签到：定位校验只在前端，服务端 sign 接口仅按预约记录 id 标记"""
+    client, items = _today_reserve_items(cfg, _log)
+    pending = [x for x in items if _reserve_status(x) in RESERVE_PENDING_STATUS]
+    if not pending:
+        signed = [x for x in items if _reserve_status(x) == RESERVE_SIGNED_STATUS]
+        if signed:
+            _log(f"今日已签到（{_fmt_reserve(signed[0])}），无需重复签到")
+        else:
+            _log("今日没有可签到的预约记录，跳过")
+        return 0
+    target = min(pending, key=lambda x: int(x.get("startTime") or 0))
+    _log(f"开始签到：{_fmt_reserve(target)}")
+    for attempt in range(1, 4):
+        resp = client.sign(target.get("id"))
+        msg = str(resp.get("msg") or resp)
+        if resp.get("success"):
+            _log(f"[OK] 签到成功：{_fmt_reserve(target)}")
+            return 0
+        if "已签到" in msg:
+            _log(f"[OK] 服务端显示已签到：{_fmt_reserve(target)}")
+            return 0
+        _log(f"第 {attempt} 次签到失败: {msg[:200]}")
+        if attempt < 3:
+            time.sleep(10)
+    _log("!!签到最终失败（可能未到签到时间或被服务端限制）")
+    return 1
+
+
+def cmd_signback(cfg, _log):
+    """签退：对今日使用中/暂离的预约调用 signback 接口"""
+    client, items = _today_reserve_items(cfg, _log)
+    active = [x for x in items if _reserve_status(x) in RESERVE_ACTIVE_STATUS]
+    if not active:
+        _log("今日没有可签退的预约记录，跳过")
+        return 0
+    target = max(active, key=lambda x: int(x.get("startTime") or 0))
+    _log(f"开始签退：{_fmt_reserve(target)}")
+    resp = client.signback(target.get("id"))
+    msg = str(resp.get("msg") or resp)
+    if resp.get("success"):
+        _log(f"[OK] 签退成功：{_fmt_reserve(target)}")
+        return 0
+    _log(f"!!签退失败: {msg[:200]}")
+    return 1
+
+
 def cmd_loop(cfg, _log):
     """常驻模式：每天到点自动抢座，用户只需启动一次，无需早起"""
     _log("[loop] 常驻模式启动：每天自动执行抢座（Ctrl+C 退出）")
@@ -695,10 +769,12 @@ def main():
         "dryrun": cmd_dryrun,
         "once": cmd_once,
         "grab": cmd_grab,
+        "sign": cmd_sign,
+        "signback": cmd_signback,
         "loop": cmd_loop,
     }
     if mode not in dispatch:
-        print(f"未知模式: {mode}，可用模式: template/manualcaptcha/captcha/test/room/dryrun/once/grab/loop")
+        print(f"未知模式: {mode}，可用模式: template/manualcaptcha/captcha/test/room/dryrun/once/grab/sign/signback/loop")
         sys.exit(1)
     try:
         code = dispatch[mode](cfg, log)
