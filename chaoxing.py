@@ -12,6 +12,9 @@ OFFICE = "https://office.chaoxing.com"
 SEAT_CODE_URL = f"{OFFICE}/front/third/apps/seat/code"
 SEAT_SUBMIT_URL = f"{OFFICE}/data/apps/seat/submit"
 ROOM_LIST_URL = f"{OFFICE}/data/apps/seat/room/list"
+RESERVE_LIST_URL = f"{OFFICE}/data/apps/seat/reservelist"
+SEAT_SIGN_URL = f"{OFFICE}/data/apps/seat/sign"
+SEAT_SIGNBACK_URL = f"{OFFICE}/data/apps/seat/signback"
 
 UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 "
       "(KHTML, like Gecko) Version/17.6 Mobile/15E148 Safari/604.1")
@@ -121,6 +124,34 @@ class ChaoxingClient:
 
     def submit(self, info):
         r = self.session.post(SEAT_SUBMIT_URL, data=info, timeout=(10, 20))
+        try:
+            return r.json()
+        except ValueError:
+            return {"success": False, "raw": r.text[:300]}
+
+    def my_reservations(self, page_size=100):
+        """我的预约记录（type=-1 表示全部状态，最新在前）"""
+        r = self.session.get(RESERVE_LIST_URL,
+                             params={"indexId": 0, "pageSize": page_size, "type": -1},
+                             timeout=(10, 20))
+        try:
+            data = r.json()
+        except ValueError:
+            raise ChaoxingError(f"预约记录响应非 JSON: {r.text[:200]}")
+        if not data.get("success"):
+            raise ChaoxingError(f"预约记录查询失败: {data.get('msg') or str(data)[:200]}")
+        return (data.get("data") or {}).get("reserveList") or []
+
+    def sign(self, reserve_id):
+        """签到（服务端按预约记录 id 标记，接口不携带定位参数）"""
+        return self._seat_action(SEAT_SIGN_URL, reserve_id)
+
+    def signback(self, reserve_id):
+        """退座/签退"""
+        return self._seat_action(SEAT_SIGNBACK_URL, reserve_id)
+
+    def _seat_action(self, url, reserve_id):
+        r = self.session.get(url, params={"id": reserve_id}, timeout=(10, 20))
         try:
             return r.json()
         except ValueError:
