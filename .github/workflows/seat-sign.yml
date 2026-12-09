@@ -1,15 +1,15 @@
 name: seat-sign
 
 # 独立工作流：签到 / 签退（不触碰 seat-grab 的任何逻辑）
-# 主发车：heartbeat.yml 心跳链在北京 12:30-12:55 / 21:30-21:55 窗口 dispatch 本工作流
+# 主发车：heartbeat.yml 心跳链在北京 10:00-10:15 / 21:30-21:45 窗口 dispatch 本工作流
 # 本文件的 cron 仅作兜底（GitHub schedule 常延迟/丢弃；签到签退命令幂等，重复跑只跳过）
 # 定时按 UTC 编写（北京时间 = UTC+8），窗口由预检按北京时间判断
 on:
   schedule:
-    # 北京时间 12:25 / 12:35 / 12:45 签到（12:30 开始，preSignDuration=30）
-    - cron: "25 4 * * *"
-    - cron: "35 4 * * *"
-    - cron: "45 4 * * *"
+    # 北京时间 09:55 / 10:05 / 10:15 签到（10:00 开始，10:30 未签到违约）
+    - cron: "55 1 * * *"
+    - cron: "5 2 * * *"
+    - cron: "15 2 * * *"
     # 北京时间 21:30 / 21:40 签退（21:30 结束）
     - cron: "30 13 * * *"
     - cron: "40 13 * * *"
@@ -50,7 +50,7 @@ jobs:
             exit 0
           fi
           HM=$(( (10#$(TZ=Asia/Shanghai date +%H)) * 60 + 10#$(TZ=Asia/Shanghai date +%M) ))
-          if [ "$HM" -ge 720 ] && [ "$HM" -le 800 ]; then
+          if [ "$HM" -ge 595 ] && [ "$HM" -le 630 ]; then
             echo "mode=sign" >> "$GITHUB_OUTPUT"
           elif [ "$HM" -ge 1285 ] && [ "$HM" -le 1340 ]; then
             echo "mode=signback" >> "$GITHUB_OUTPUT"
