@@ -1,6 +1,8 @@
 name: seat-sign
 
 # 独立工作流：签到 / 签退（不触碰 seat-grab 的任何逻辑）
+# 主发车：heartbeat.yml 心跳链在北京 12:30-12:55 / 21:30-21:55 窗口 dispatch 本工作流
+# 本文件的 cron 仅作兜底（GitHub schedule 常延迟/丢弃；签到签退命令幂等，重复跑只跳过）
 # 定时按 UTC 编写（北京时间 = UTC+8），窗口由预检按北京时间判断
 on:
   schedule:
