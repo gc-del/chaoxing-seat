@@ -46,8 +46,8 @@ jobs:
                 echo "dispatch 失败（API 暂时不可用，下一轮重试）"
               fi
             fi
-            if [ "$BJ_HM" -ge 1230 ] && [ "$BJ_HM" -le 1255 ] && [ "$SIGN_DISPATCHED" -eq 0 ]; then
-              # 北京 12:30–12:55 签到发车（预约 12:30 开始；seat-sign 幂等，重复触发只会跳过）
+            if [ "$BJ_HM" -ge 1230 ] && [ "$BJ_HM" -le 1245 ] && [ "$SIGN_DISPATCHED" -eq 0 ]; then
+              # 北京 12:30–12:45 签到发车（预约 12:30 开始；13:00 未签到会违约，留余量）
               if gh workflow run seat-sign.yml -f mode=sign -R gc-del/chaoxing-seat; then
                 SIGN_DISPATCHED=1
                 echo "已 dispatch seat-sign(sign)（北京 $(TZ=Asia/Shanghai date '+%F %T')）"
@@ -55,8 +55,8 @@ jobs:
                 echo "签到 dispatch 失败，下一轮重试"
               fi
             fi
-            if [ "$BJ_HM" -ge 2130 ] && [ "$BJ_HM" -le 2155 ] && [ "$SIGNBACK_DISPATCHED" -eq 0 ]; then
-              # 北京 21:30–21:55 签退发车（预约 21:30 结束）
+            if [ "$BJ_HM" -ge 2130 ] && [ "$BJ_HM" -le 2145 ] && [ "$SIGNBACK_DISPATCHED" -eq 0 ]; then
+              # 北京 21:30–21:45 签退发车（21:30 结束；实测系统 21:50 自动收座，必须提前）
               if gh workflow run seat-sign.yml -f mode=signback -R gc-del/chaoxing-seat; then
                 SIGNBACK_DISPATCHED=1
                 echo "已 dispatch seat-sign(signback)（北京 $(TZ=Asia/Shanghai date '+%F %T')）"
