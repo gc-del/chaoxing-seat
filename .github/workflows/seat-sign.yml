@@ -92,6 +92,29 @@ jobs:
           echo "执行模式: $MODE"
           python -u main.py "$MODE"
 
+      - name: 生成配置（账号2，受 GRAB2_ENABLED 门控）
+        if: steps.precheck.outputs.skip != '1' && vars.GRAB2_ENABLED == 'true'
+        env:
+          CX_USER2: ${{ secrets.CX_USER2 }}
+          CX_PASS2: ${{ secrets.CX_PASS2 }}
+          CX_SEAT_NUM2: ${{ secrets.CX_SEAT_NUM2 }}
+          CX_ROOM_ID: ${{ secrets.CX_ROOM_ID }}
+          CX_START: ${{ secrets.CX_START }}
+          CX_END: ${{ secrets.CX_END }}
+          DEEPSEEK_KEY: ${{ secrets.DEEPSEEK_KEY }}
+          GLM_KEY: ${{ secrets.GLM_KEY }}
+        run: python render_config.py --suffix 2
+
+      - name: 执行签到/签退（账号2）
+        if: steps.precheck.outputs.skip != '1' && vars.GRAB2_ENABLED == 'true'
+        env:
+          CONFIG_FILE: config2.json
+          DONE_FLAG_PREFIX: done2
+        run: |
+          MODE="${{ steps.precheck.outputs.mode }}"
+          echo "账号2 执行模式: $MODE"
+          python -u main.py "$MODE"
+
       - name: 结果摘要
         if: (!cancelled()) && steps.precheck.outputs.skip != '1'
         run: |
