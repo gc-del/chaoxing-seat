@@ -3,6 +3,7 @@ name: seat-sign
 # 独立工作流：签到 / 签退（不触碰 seat-grab 的任何逻辑）
 # 主发车：heartbeat.yml 心跳链在北京 10:00-10:15 / 21:30-21:45 窗口 dispatch 本工作流
 # 本文件的 cron 仅作兜底（GitHub schedule 常延迟/丢弃；签到签退命令幂等，重复跑只跳过）
+# 三个账号为三个独立 job（sign / sign2 / sign3），互不阻塞；账号2/3 受 GRAB2_ENABLED / GRAB3_ENABLED 门控
 # 定时按 UTC 编写（北京时间 = UTC+8），窗口由预检按北京时间判断
 on:
   schedule:
@@ -29,6 +30,7 @@ permissions:
 
 jobs:
   sign:
+    # 账号1（座位 284）：始终启用
     runs-on: ubuntu-latest
     timeout-minutes: 25
     concurrency:
@@ -72,7 +74,7 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check --quiet requests Pillow cryptography
 
-      - name: 生成配置
+      - name: 生成配置（账号1）
         if: steps.precheck.outputs.skip != '1'
         env:
           CX_USER: ${{ secrets.CX_USER }}
@@ -85,15 +87,77 @@ jobs:
           GLM_KEY: ${{ secrets.GLM_KEY }}
         run: python render_config.py
 
-      - name: 执行签到/签退
+      - name: 执行签到/签退（账号1）
         if: steps.precheck.outputs.skip != '1'
         run: |
           MODE="${{ steps.precheck.outputs.mode }}"
-          echo "执行模式: $MODE"
+          echo "账号1 执行模式: $MODE"
           python -u main.py "$MODE"
 
-      - name: 生成配置（账号2，受 GRAB2_ENABLED 门控）
-        if: steps.precheck.outputs.skip != '1' && vars.GRAB2_ENABLED == 'true'
+      - name: 结果摘要（账号1）
+        if: (!cancelled()) && steps.precheck.outputs.skip != '1'
+        run: |
+          echo "## 签到/签退结果（账号1）" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          tail -n 30 debug_median/log_*.txt >> "$GITHUB_STEP_SUMMARY" 2>/dev/null \
+            || echo "(无日志产出)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 上传日志（账号1）
+        if: (!cancelled()) && steps.precheck.outputs.skip != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sign-logs
+          path: debug_median/
+          if-no-files-found: ignore
+
+  sign2:
+    # 账号2（座位 283）；停用：gh variable set GRAB2_ENABLED -R gc-del/chaoxing-seat --body false
+    if: ${{ vars.GRAB2_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    concurrency:
+      group: seat-sign2
+      cancel-in-progress: false
+    env:
+      TZ: Asia/Shanghai
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 预检（按北京时间决定签到/签退；不在窗口则跳过）
+        id: precheck
+        run: |
+          echo "北京时间 $(TZ=Asia/Shanghai date '+%F %T')"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "mode=${{ inputs.mode }}" >> "$GITHUB_OUTPUT"
+            echo "skip=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          HM=$(( (10#$(TZ=Asia/Shanghai date +%H)) * 60 + 10#$(TZ=Asia/Shanghai date +%M) ))
+          if [ "$HM" -ge 595 ] && [ "$HM" -le 630 ]; then
+            echo "mode=sign" >> "$GITHUB_OUTPUT"
+          elif [ "$HM" -ge 1285 ] && [ "$HM" -le 1340 ]; then
+            echo "mode=signback" >> "$GITHUB_OUTPUT"
+          else
+            echo "不在签到/签退窗口，跳过"
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "skip=0" >> "$GITHUB_OUTPUT"
+
+      - name: 准备 Python
+        if: steps.precheck.outputs.skip != '1'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 安装依赖
+        if: steps.precheck.outputs.skip != '1'
+        run: |
+          python -m pip install --disable-pip-version-check --quiet requests Pillow cryptography
+
+      - name: 生成配置（账号2 → config2.json）
+        if: steps.precheck.outputs.skip != '1'
         env:
           CX_USER2: ${{ secrets.CX_USER2 }}
           CX_PASS2: ${{ secrets.CX_PASS2 }}
@@ -106,7 +170,7 @@ jobs:
         run: python render_config.py --suffix 2
 
       - name: 执行签到/签退（账号2）
-        if: steps.precheck.outputs.skip != '1' && vars.GRAB2_ENABLED == 'true'
+        if: steps.precheck.outputs.skip != '1'
         env:
           CONFIG_FILE: config2.json
           DONE_FLAG_PREFIX: done2
@@ -115,8 +179,70 @@ jobs:
           echo "账号2 执行模式: $MODE"
           python -u main.py "$MODE"
 
-      - name: 生成配置（账号3，受 GRAB3_ENABLED 门控）
-        if: steps.precheck.outputs.skip != '1' && vars.GRAB3_ENABLED == 'true'
+      - name: 结果摘要（账号2）
+        if: (!cancelled()) && steps.precheck.outputs.skip != '1'
+        run: |
+          echo "## 签到/签退结果（账号2）" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          tail -n 30 debug_median/log_*.txt >> "$GITHUB_STEP_SUMMARY" 2>/dev/null \
+            || echo "(无日志产出)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 上传日志（账号2）
+        if: (!cancelled()) && steps.precheck.outputs.skip != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sign2-logs
+          path: debug_median/
+          if-no-files-found: ignore
+
+  sign3:
+    # 账号3（座位 282）；停用：gh variable set GRAB3_ENABLED -R gc-del/chaoxing-seat --body false
+    if: ${{ vars.GRAB3_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    concurrency:
+      group: seat-sign3
+      cancel-in-progress: false
+    env:
+      TZ: Asia/Shanghai
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 预检（按北京时间决定签到/签退；不在窗口则跳过）
+        id: precheck
+        run: |
+          echo "北京时间 $(TZ=Asia/Shanghai date '+%F %T')"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "mode=${{ inputs.mode }}" >> "$GITHUB_OUTPUT"
+            echo "skip=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          HM=$(( (10#$(TZ=Asia/Shanghai date +%H)) * 60 + 10#$(TZ=Asia/Shanghai date +%M) ))
+          if [ "$HM" -ge 595 ] && [ "$HM" -le 630 ]; then
+            echo "mode=sign" >> "$GITHUB_OUTPUT"
+          elif [ "$HM" -ge 1285 ] && [ "$HM" -le 1340 ]; then
+            echo "mode=signback" >> "$GITHUB_OUTPUT"
+          else
+            echo "不在签到/签退窗口，跳过"
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "skip=0" >> "$GITHUB_OUTPUT"
+
+      - name: 准备 Python
+        if: steps.precheck.outputs.skip != '1'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 安装依赖
+        if: steps.precheck.outputs.skip != '1'
+        run: |
+          python -m pip install --disable-pip-version-check --quiet requests Pillow cryptography
+
+      - name: 生成配置（账号3 → config3.json）
+        if: steps.precheck.outputs.skip != '1'
         env:
           CX_USER3: ${{ secrets.CX_USER3 }}
           CX_PASS3: ${{ secrets.CX_PASS3 }}
@@ -129,7 +255,7 @@ jobs:
         run: python render_config.py --suffix 3
 
       - name: 执行签到/签退（账号3）
-        if: steps.precheck.outputs.skip != '1' && vars.GRAB3_ENABLED == 'true'
+        if: steps.precheck.outputs.skip != '1'
         env:
           CONFIG_FILE: config3.json
           DONE_FLAG_PREFIX: done3
@@ -138,18 +264,18 @@ jobs:
           echo "账号3 执行模式: $MODE"
           python -u main.py "$MODE"
 
-      - name: 结果摘要
+      - name: 结果摘要（账号3）
         if: (!cancelled()) && steps.precheck.outputs.skip != '1'
         run: |
-          echo "## 签到/签退结果" >> "$GITHUB_STEP_SUMMARY"
+          echo "## 签到/签退结果（账号3）" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           tail -n 30 debug_median/log_*.txt >> "$GITHUB_STEP_SUMMARY" 2>/dev/null \
             || echo "(无日志产出)" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: 上传日志
+      - name: 上传日志（账号3）
         if: (!cancelled()) && steps.precheck.outputs.skip != '1'
         uses: actions/upload-artifact@v4
         with:
-          name: sign-logs
+          name: sign3-logs
           path: debug_median/
           if-no-files-found: ignore
