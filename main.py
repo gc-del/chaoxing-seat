@@ -608,6 +608,18 @@ def cmd_grab(cfg, _log):
             if not npage.get("enc_salt"):
                 _log(f"座位 {nxt} 无有效盐值（可能不存在），继续下一个候选")
                 continue
+            # 验证码一次提交即失效（或与座位页绑定）：换座后必须重新解题，
+            # 否则新座位的提交必被"验证码校验未通过"拒绝（2026-12-20 账号2 实测）
+            try:
+                from captcha_click import new_session
+                validate = solver.solve(new_session(),
+                                        referer=f"{OFFICE}/front/third/apps/seat/select",
+                                        max_rounds=cap_rounds,
+                                        save_dir=DEBUG_DIR, allow_manual=False)
+                _log(f"[OK] 换座后重新解题通过: {str(validate)[:40]}...")
+            except Exception as e:
+                _log(f"换座后解题失败: {str(e)[:80]}，继续下一个候选")
+                continue
             current_seat = nxt
             info = client.build_submit(
                 room_id=cfg["room_id"], seat_num=nxt, day=day,
